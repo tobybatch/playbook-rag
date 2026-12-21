@@ -7,8 +7,20 @@ services:
       # Only reachable from this machine (the web interface has no login)
       - "127.0.0.1:5000:5000"
     environment:
-      # Taken from your shell (or a .env file next to this one)
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?Set ANTHROPIC_API_KEY}
+      # Taken from your shell (or a .env file next to this one).
+      # Claude is used by default and needs ANTHROPIC_API_KEY. To use Ollama
+      # on this machine instead, set LLM_PROVIDER=ollama and LLM_MODEL=<model>
+      # (OLLAMA_HOST points it at the host's Ollama, below).
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      OLLAMA_HOST: http://host.docker.internal:11434
+    extra_hosts:
+      # Lets the container reach services on the host (e.g. Ollama) on Linux too;
+      # Docker Desktop provides this name already.
+      - "host.docker.internal:host-gateway"
     volumes:
       # Crawled pages and indexes for every silo. Uses the project's data/
       # folder so existing crawls carry over; swap for a named volume

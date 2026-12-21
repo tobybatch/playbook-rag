@@ -9,7 +9,8 @@ Nothing here fine-tunes or trains a model. It works by:
 2. Splitting that text into chunks and embedding them into a local vector
    database (`build_index.py`)
 3. At question time, finding the most relevant chunks and handing them to
-   Claude to answer from (`ask.py`)
+   a language model to answer from (`ask.py`) - Claude by default, or a
+   local model through Ollama (see [Choosing the model endpoint](#choosing-the-model-endpoint))
 
 Because it's just retrieval + an existing model, re-running steps 1-2
 whenever the Playbook changes keeps it current - no retraining involved.
@@ -53,14 +54,60 @@ run the three commands below there to build the complete, real thing.
 
 ## Setup
 
-You'll need [uv](https://docs.astral.sh/uv/) and an Anthropic API key (from
-[console.anthropic.com](https://console.anthropic.com)).
+You'll need [uv](https://docs.astral.sh/uv/) and either an Anthropic API key
+(from [console.anthropic.com](https://console.anthropic.com)) or a local
+[Ollama](https://ollama.com) install.
 
 ```bash
 cd playbook-rag
 uv sync                        # creates .venv and installs locked dependencies
 
 export ANTHROPIC_API_KEY=sk-ant-...   # on Windows: set ANTHROPIC_API_KEY=sk-ant-...
+                                      # (not needed if you use Ollama - see below)
+```
+
+## Choosing the model endpoint
+
+Retrieval always runs locally. The step that writes the answer can go to
+any of three kinds of endpoint:
+
+| `--provider` | What it talks to | Default model | Default address |
+|---|---|---|---|
+| `anthropic` (default) | Claude via the Anthropic API (needs `ANTHROPIC_API_KEY`) | `claude-sonnet-5` | Anthropic's API |
+| `ollama` | A local or remote [Ollama](https://ollama.com) server | `llama3.1` | `http://localhost:11434` |
+| `openai` | Anything OpenAI-compatible: OpenAI, LM Studio, vLLM, llama.cpp, LiteLLM, OpenRouter... | `gpt-4o-mini` | `https://api.openai.com/v1` |
+
+`ask.py` and `web.py` both take `--provider`, `--model` and `--base-url`.
+Instead of the options you can set environment variables, which is handier for
+Docker: `LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL`, and `LLM_API_KEY` (for
+OpenAI-compatible servers; `OPENAI_API_KEY` works too).
+
+### Using Ollama
+
+```bash
+ollama pull llama3.1          # or qwen3, mistral, gemma3... (any chat model you like)
+uv run ask.py --silo dxw-playbook --provider ollama --model llama3.1 "How much holiday do I get?"
+uv run web.py --provider ollama --model llama3.1
+
+# or set it once for your shell:
+export LLM_PROVIDER=ollama LLM_MODEL=llama3.1
+uv run ask.py --silo dxw-playbook
+```
+
+Ollama on another machine: add `--base-url http://that-machine:11434` (or set
+`OLLAMA_HOST`). The prompt asks Ollama for an 8k-token context window, because
+its smaller default can silently cut off the retrieved excerpts; change it with
+`OLLAMA_NUM_CTX` if your model or memory needs something different. Small local
+models follow the "answer only from the excerpts" instruction less reliably
+than Claude does, so expect answers of more uneven quality.
+
+### Other OpenAI-compatible servers
+
+```bash
+# LM Studio
+uv run ask.py --provider openai --base-url http://localhost:1234/v1 --model <loaded-model-name>
+# OpenAI itself
+LLM_API_KEY=sk-... uv run ask.py --provider openai --model gpt-4o-mini
 ```
 
 ## Usage
@@ -105,7 +152,7 @@ uv run web.py                  # then open http://127.0.0.1:5000
 ```
 
 The web page lets you pick any indexed silo from a dropdown, ask a question,
-and see Claude's answer along with the excerpts it was answered from.
+and see the model's answer along with the excerpts it was answered from.
 
 Leave out `--silo` on every step to use the `_default` silo instead.
 
@@ -129,6 +176,25 @@ docker run -d --name playbook-rag -p 5000:5000 \
 ```
 
 Or use `docker compose up -d --build`, which does the same thing (see `compose.yaml`).
+
+To answer with Ollama running on your machine (not in the container), point
+the container at the host. Inside a container `localhost` means the container
+itself:
+
+```bash
+docker run -d --name playbook-rag -p 127.0.0.1:5000:5000 \
+  --add-host host.docker.internal:host-gateway \
+  -e LLM_PROVIDER=ollama -e LLM_MODEL=llama3.1 \
+  -e LLM_BASE_URL=http://host.docker.internal:11434 \
+  -v "$PWD/data:/app/data" playbook-rag
+
+# with compose, the host's Ollama is already wired up:
+LLM_PROVIDER=ollama LLM_MODEL=llama3.1 docker compose up -d --build
+```
+
+On Linux, Ollama listens only on 127.0.0.1 by default, so the container can't
+reach it until you start it with `OLLAMA_HOST=0.0.0.0 ollama serve`. Docker
+Desktop on a Mac doesn't need this.
 
 Then run the crawlers and indexer in that container:
 
@@ -172,7 +238,8 @@ Notes:
   (`data/<silo>/index/`, one per silo), no server to run.
 - **Retrieval + generation** (`ask.py`): your question is embedded the
   same way, the 6 most similar chunks are pulled from Chroma, and those
-  chunks plus your question are sent to Claude (`claude-sonnet-5`) with
+  chunks plus your question are sent to the model (Claude `claude-sonnet-5`
+  by default, or whatever endpoint you chose, via `llm.py`) with
   instructions to answer only from the provided excerpts and cite sources.
 
 ## Tuning
@@ -182,8 +249,8 @@ A few things worth adjusting if answers feel off, in `build_index.py` /
 
 - `MAX_CHUNK_CHARS` / `CHUNK_OVERLAP_CHARS` - chunk size and overlap
 - `TOP_K` in `ask.py` - how many chunks get pulled per question
-- `CLAUDE_MODEL` in `ask.py` - swap for a different Claude model if you
-  want
+- `--model` / `LLM_MODEL` - swap for a different model (defaults per
+  provider are in `DEFAULT_MODELS` in `llm.py`)
 
 ## Files
 
@@ -193,7 +260,8 @@ crawler.py         - crawls a site (default playbook.dxw.com) -> data/<silo>/raw
 wiki_crawler.py    - downloads a MediaWiki/Fandom wiki via its API -> data/<silo>/raw/wiki-*.json
 pdf_crawler.py     - extracts text from a folder of PDFs -> data/<silo>/raw/pdf-*.json
 build_index.py     - chunks + embeds data/<silo>/raw/ -> data/<silo>/index/ (Chroma DB)
-ask.py             - retrieval + Claude Q&A over one silo
+llm.py             - model endpoints (Anthropic, Ollama, OpenAI-compatible) and their settings
+ask.py             - retrieval + Q&A over one silo
 web.py             - Flask web interface over the same retrieval + Q&A
 templates/         - HTML template for web.py
 Dockerfile         - container image running web.py (see "Running in Docker")

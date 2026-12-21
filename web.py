@@ -2,42 +2,43 @@
 """
 A small web interface for asking questions about an information silo.
 
-It uses the same retrieval and Claude prompt as ask.py: pick a silo, type a
+It uses the same retrieval and prompt as ask.py: pick a silo, type a
 question, and get an answer grounded in that silo's indexed content, along
 with the excerpts it was answered from.
 
-Requires the ANTHROPIC_API_KEY environment variable to be set to your
-Anthropic API key, and at least one silo built with build_index.py.
+Needs at least one silo built with build_index.py. Answers come from Claude
+by default (set ANTHROPIC_API_KEY), or from a local Ollama model or any
+OpenAI-compatible server - see llm.py and the --provider option.
 
 Usage:
     uv run web.py                        # http://127.0.0.1:5000
     uv run web.py --port 8080
     uv run web.py --silo dxw-playbook    # silo selected when the page first opens
     uv run web.py --host 0.0.0.0         # listen on your network too (no login - be careful)
+    uv run web.py --provider ollama --model llama3.1   # answer with a local Ollama model
 """
 import argparse
 import os
 import sys
 import threading
 
-from anthropic import Anthropic
 from chromadb.api.shared_system_client import SharedSystemClient
 from flask import Flask, render_template, request
 from markdown_it import MarkdownIt
 
 from ask import (
-    CLAUDE_MODEL,
     SiloNotReadyError,
     generate_answer,
     load_embedding_model,
     open_collection,
     retrieve,
 )
+from llm import LLMClient, LLMError, add_llm_arguments, resolve_config
 from silos import DEFAULT_SILO, build_marker, index_dir, list_silos, validate_silo_name
 
 app = Flask(__name__)
 
-# Claude's answers are markdown. Raw HTML is disabled so nothing from the
+# The model's answers are markdown. Raw HTML is disabled so nothing from the
 # crawled pages or the model can inject markup into the page.
 _markdown = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table")
 
@@ -48,6 +49,7 @@ _lock = threading.RLock()
 _model = None
 _collections: dict = {}  # silo -> (index fingerprint, collection)
 _client = None
+_llm_config = None  # set in main(), or from LLM_* environment variables on first use
 
 
 def get_model():
@@ -94,11 +96,19 @@ def search(silo: str, question: str):
         return retrieve(get_collection(silo), get_model(), question)
 
 
+def get_llm_config():
+    global _llm_config
+    with _lock:
+        if _llm_config is None:
+            _llm_config = resolve_config()
+        return _llm_config
+
+
 def get_client():
     global _client
     with _lock:
         if _client is None:
-            _client = Anthropic()
+            _client = LLMClient(get_llm_config())
         return _client
 
 
@@ -128,14 +138,13 @@ def index():
     if request.method == "POST" and question:
         try:
             validate_silo_name(silo)
-            if not os.environ.get("ANTHROPIC_API_KEY"):
-                raise RuntimeError("Set the ANTHROPIC_API_KEY environment variable before starting the server.")
+            get_llm_config().check()
             hits = search(silo, question)
             answer = generate_answer(get_client(), hits, question, silo)
             answer_html = _markdown.render(answer)
-        except (ValueError, SiloNotReadyError, RuntimeError) as e:
+        except (ValueError, SiloNotReadyError, LLMError) as e:
             error = str(e)
-        except Exception as e:  # e.g. an API error from Claude
+        except Exception as e:  # e.g. an API error from Anthropic
             app.logger.exception("Failed to answer question")
             error = f"Something went wrong: {e}"
 
@@ -147,7 +156,7 @@ def index():
         answer_html=answer_html,
         hits=hits,
         error=error,
-        model=CLAUDE_MODEL,
+        model=get_llm_config().label,
     )
 
 
@@ -158,10 +167,19 @@ def main():
     parser.add_argument("--silo", "-s", default=DEFAULT_SILO, metavar="NAME",
                         help="Silo selected when the page first opens")
     parser.add_argument("--debug", action="store_true", help="Run Flask in debug mode (auto-reload)")
+    add_llm_arguments(parser)
     args = parser.parse_args()
 
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        print("Warning: ANTHROPIC_API_KEY is not set - questions will fail until it is.", file=sys.stderr)
+    global _llm_config
+    try:
+        _llm_config = resolve_config(args.provider, args.model, args.base_url)
+    except LLMError as e:
+        sys.exit(str(e))
+    print(f"Answering with {_llm_config.label}", file=sys.stderr)
+    try:
+        _llm_config.check()
+    except LLMError as e:
+        print(f"Warning: {e} Questions will fail until this is fixed.", file=sys.stderr)
 
     app.config["DEFAULT_SILO"] = args.silo
     app.run(host=args.host, port=args.port, debug=args.debug)

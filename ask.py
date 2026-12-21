@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """
 Ask questions about one information silo (for example dxw's Playbook),
-answered by Claude grounded in the content build_index.py indexed for that
-silo. Only that silo's database is searched.
+answered by a language model grounded in the content build_index.py indexed
+for that silo. Only that silo's database is searched.
 
-Requires the ANTHROPIC_API_KEY environment variable to be set to your
-Anthropic API key.
+By default the answers come from Claude, which needs the ANTHROPIC_API_KEY
+environment variable set to your Anthropic API key. To use a local Ollama
+model (or any OpenAI-compatible server) instead, see llm.py, e.g.
+--provider ollama --model llama3.1.
 
 Usage:
     uv run ask.py                                                  # interactive chat over the "_default" silo
@@ -13,20 +15,20 @@ Usage:
     uv run ask.py --silo dxw-playbook                              # interactive chat over the "dxw-playbook" silo
     uv run ask.py --silo dxw-playbook "How much holiday do I get?"
     uv run ask.py --list-silos                                     # show which silos exist
+    uv run ask.py --provider ollama --model llama3.1               # answer with a local Ollama model
 """
 import argparse
 import os
 import sys
 
 import chromadb
-from anthropic import Anthropic
 from sentence_transformers import SentenceTransformer
 
+from llm import LLMClient, LLMError, add_llm_arguments, resolve_config
 from silos import add_silo_argument, describe_available_silos, index_dir
 
 COLLECTION_NAME = "documents"  # must match build_index.py
 EMBEDDING_MODEL_NAME = "all-MiniLM-L6-v2"
-CLAUDE_MODEL = "claude-sonnet-5"
 TOP_K = 6
 
 SYSTEM_PROMPT = """You are a helpful assistant answering questions about the "{silo}" knowledge base, \
@@ -91,21 +93,13 @@ def build_context_block(hits) -> str:
     return "\n\n---\n\n".join(parts)
 
 
-def generate_answer(client, hits, question: str, silo: str) -> str:
-    """Ask Claude to answer `question` using only the retrieved `hits`."""
+def generate_answer(client: LLMClient, hits, question: str, silo: str) -> str:
+    """Ask the configured model to answer `question` using only the retrieved `hits`."""
     context = build_context_block(hits)
-    message = client.messages.create(
-        model=CLAUDE_MODEL,
-        max_tokens=1024,
+    return client.complete(
         system=SYSTEM_PROMPT.format(silo=silo),
-        messages=[
-            {
-                "role": "user",
-                "content": f"Excerpts from \"{silo}\":\n\n{context}\n\n---\n\nQuestion: {question}",
-            }
-        ],
+        user=f"Excerpts from \"{silo}\":\n\n{context}\n\n---\n\nQuestion: {question}",
     )
-    return "".join(block.text for block in message.content if block.type == "text")
 
 
 def answer_question(client, collection, model, question: str, silo: str) -> str:
@@ -118,25 +112,32 @@ def main():
     add_silo_argument(parser)
     parser.add_argument("--list-silos", action="store_true", help="List the silos that exist and exit")
     parser.add_argument("question", nargs="*", help="Ask this one question and exit (omit for an interactive chat)")
+    add_llm_arguments(parser)
     args = parser.parse_args()
 
     if args.list_silos:
         print(describe_available_silos())
         return
 
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        sys.exit("Set the ANTHROPIC_API_KEY environment variable to your Anthropic API key first.")
+    try:
+        llm_config = resolve_config(args.provider, args.model, args.base_url)
+        llm_config.check()
+    except LLMError as e:
+        sys.exit(str(e))
 
     silo = args.silo
     collection, model = load_retriever(silo)
-    client = Anthropic()
+    client = LLMClient(llm_config)
 
     if args.question:
         question = " ".join(args.question)
-        print(answer_question(client, collection, model, question, silo))
+        try:
+            print(answer_question(client, collection, model, question, silo))
+        except LLMError as e:
+            sys.exit(str(e))
         return
 
-    print(f"Ask questions about the '{silo}' silo. Type 'quit' to exit.\n")
+    print(f"Ask questions about the '{silo}' silo, answered by {llm_config.label}. Type 'quit' to exit.\n")
     while True:
         try:
             question = input(f"[{silo}] > ").strip()
@@ -148,7 +149,10 @@ def main():
         if question.lower() in {"quit", "exit"}:
             break
         print()
-        print(answer_question(client, collection, model, question, silo))
+        try:
+            print(answer_question(client, collection, model, question, silo))
+        except LLMError as e:
+            print(f"Error: {e}")
         print()
 
 
