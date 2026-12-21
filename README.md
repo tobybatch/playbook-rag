@@ -73,6 +73,13 @@ uv run crawler.py --silo dxw-playbook
 #    optional: --base-url <url> to crawl another site, --xpath "<expr>" to only
 #    save text from the matching part of each page (e.g. --xpath "//main")
 
+# 1a. (optional) Download a MediaWiki wiki (any Fandom wiki, for example) - use
+#     this instead of crawler.py for wikis; it goes through the wiki's official API
+uv run wiki_crawler.py https://subnautica.fandom.com --silo subnautica
+#    optional: --max-pages 20 for a quick test, --clean to drop previously downloaded
+#    wiki pages, or pass the full api.php address for non-English wikis
+#    (e.g. https://subnautica.fandom.com/de/api.php)
+
 # 1b. (optional) Add a folder of PDFs - to the same silo, or a different one
 uv run pdf_crawler.py path/to/pdfs --silo dxw-playbook
 #    optional: --recursive for subfolders, --clean to drop previously added PDFs,
@@ -126,6 +133,7 @@ A few things worth adjusting if answers feel off, in `build_index.py` /
 ```
 silos.py           - shared silo naming/paths (--silo option, data/<silo>/...)
 crawler.py         - crawls a site (default playbook.dxw.com) -> data/<silo>/raw/*.json
+wiki_crawler.py    - downloads a MediaWiki/Fandom wiki via its API -> data/<silo>/raw/wiki-*.json
 pdf_crawler.py     - extracts text from a folder of PDFs -> data/<silo>/raw/pdf-*.json
 build_index.py     - chunks + embeds data/<silo>/raw/ -> data/<silo>/index/ (Chroma DB)
 ask.py             - retrieval + Claude Q&A over one silo
