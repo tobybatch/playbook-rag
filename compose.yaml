@@ -1,5 +1,5 @@
 services:
-  rag:
+  subnautica:
     build: .
     image: playbook-rag
     container_name: playbook-rag
@@ -25,7 +25,44 @@ services:
       # Crawled pages and indexes for every silo. Uses the project's data/
       # folder so existing crawls carry over; swap for a named volume
       # (rag-data:/app/data) if you'd rather keep them inside Docker.
-      - ./data:/app/data
+      - subnautica:/app/data
       # PDFs to feed to pdf_crawler.py: docker exec ... python pdf_crawler.py /pdfs
       - ./pdfs:/pdfs:ro
     restart: unless-stopped
+
+  astrobot:
+    build: .
+    image: playbook-rag
+    container_name: playbook-rag
+    ports:
+      - "127.0.0.1:5001:5000"
+    environment:
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      LLM_MODEL: ${LLM_MODEL:-}
+      OLLAMA_HOST: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - astrobot:/app/data
+    restart: unless-stopped
+
+  valheim:
+    build: .
+    image: playbook-rag
+    container_name: playbook-rag
+    ports:
+      - "127.0.0.1:5002:5000"
+    environment:
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      LLM_MODEL: ${LLM_MODEL:-}
+      OLLAMA_HOST: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - valheim:/app/data
+    restart: unless-stopped
+
+volumes:
+    subnautica:
+    astrobot:
+    valheim:
