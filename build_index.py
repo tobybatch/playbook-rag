@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """
-Reads every page saved by crawler.py / pdf_crawler.py in data/raw/, splits each into chunks,
-embeds them with a local sentence-transformers model, and stores them in a
-persistent local Chroma vector database at data/index/.
+Reads every page saved by crawler.py / pdf_crawler.py in one silo's
+data/<silo>/raw/, splits each into chunks, embeds them with a local
+sentence-transformers model, and stores them in that silo's own persistent
+Chroma vector database at data/<silo>/index/. Other silos are untouched.
 
 Run this after crawler.py and/or pdf_crawler.py, and again any time you
-re-crawl / the playbook or PDFs change. It's a full rebuild each time - simple and fast enough at this
-scale (a few hundred chunks), so there's no incremental-update logic to
-worry about.
+re-crawl / the source pages or PDFs change. It's a full rebuild of the silo
+each time - simple and fast enough at this scale (a few hundred chunks), so
+there's no incremental-update logic to worry about.
 
 Usage:
-    uv run build_index.py
+    uv run build_index.py                       # build the "_default" silo
+    uv run build_index.py --silo dxw-playbook   # build the "dxw-playbook" silo
 """
+import argparse
 import glob
 import json
 import os
@@ -21,9 +24,11 @@ import chromadb
 from sentence_transformers import SentenceTransformer
 from tqdm import tqdm
 
-RAW_DIR = os.path.join(os.path.dirname(__file__), "data", "raw")
-INDEX_DIR = os.path.join(os.path.dirname(__file__), "data", "index")
-COLLECTION_NAME = "playbook"
+from silos import DEFAULT_SILO, add_silo_argument, describe_available_silos, index_dir, raw_dir
+
+# Each silo has its own Chroma database, so the collection name inside it
+# can be the same everywhere. ask.py must use the same name.
+COLLECTION_NAME = "documents"
 EMBEDDING_MODEL_NAME = "all-MiniLM-L6-v2"  # small, fast, runs locally - no API key needed
 
 MAX_CHUNK_CHARS = 1200
@@ -96,10 +101,16 @@ def chunk_page(page: dict) -> list[dict]:
     return chunks
 
 
-def build():
-    raw_files = sorted(glob.glob(os.path.join(RAW_DIR, "*.json")))
+def build(silo: str = DEFAULT_SILO):
+    silo_raw_dir = raw_dir(silo)
+    silo_index_dir = index_dir(silo)
+
+    raw_files = sorted(glob.glob(os.path.join(silo_raw_dir, "*.json")))
     if not raw_files:
-        raise SystemExit(f"No pages found in {RAW_DIR} - run crawler.py and/or pdf_crawler.py first.")
+        raise SystemExit(
+            f"No pages found for silo '{silo}' in {silo_raw_dir} - run crawler.py and/or "
+            f"pdf_crawler.py with --silo {silo} first.\n{describe_available_silos()}"
+        )
 
     all_chunks: list[dict] = []
     for path in raw_files:
@@ -107,13 +118,13 @@ def build():
             page = json.load(f)
         all_chunks.extend(chunk_page(page))
 
-    print(f"Loaded {len(raw_files)} pages -> {len(all_chunks)} chunks")
+    print(f"Silo '{silo}': loaded {len(raw_files)} pages -> {len(all_chunks)} chunks")
 
     print(f"Loading embedding model '{EMBEDDING_MODEL_NAME}' (first run downloads it, ~90MB)...")
     model = SentenceTransformer(EMBEDDING_MODEL_NAME)
 
-    os.makedirs(INDEX_DIR, exist_ok=True)
-    client = chromadb.PersistentClient(path=INDEX_DIR)
+    os.makedirs(silo_index_dir, exist_ok=True)
+    client = chromadb.PersistentClient(path=silo_index_dir)
     try:
         client.delete_collection(COLLECTION_NAME)
     except Exception:
@@ -132,8 +143,14 @@ def build():
             metadatas=[{"url": c["url"], "title": c["title"], "heading": c["heading"]} for c in batch],
         )
 
-    print(f"\nIndexed {len(all_chunks)} chunks from {len(raw_files)} pages into {os.path.abspath(INDEX_DIR)}")
+    print(
+        f"\nIndexed {len(all_chunks)} chunks from {len(raw_files)} pages into silo '{silo}' "
+        f"({os.path.abspath(silo_index_dir)})"
+    )
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_silo_argument(parser)
+    args = parser.parse_args()
+    build(silo=args.silo)

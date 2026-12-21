@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Crawls a site (default: playbook.dxw.com) and saves each page as clean text to data/raw/.
+Crawls a site (default: playbook.dxw.com) and saves each page as clean text to
+data/<silo>/raw/ (the "_default" silo unless you name one with --silo).
 
 Run this on a machine with normal internet access (your laptop, etc).
 It discovers pages by following internal links from the homepage (the
@@ -12,6 +13,7 @@ Usage:
     uv run crawler.py --max-pages 20                    # crawl only the first 20 pages (for a quick test)
     uv run crawler.py --base-url https://example.com    # crawl a different site
     uv run crawler.py --xpath "//main//article"         # only save text from this part of each page
+    uv run crawler.py --silo dxw-playbook               # save into the "dxw-playbook" silo
 """
 import argparse
 import json
@@ -27,8 +29,9 @@ from lxml import etree
 from lxml import html as lxml_html
 from tqdm import tqdm
 
+from silos import DEFAULT_SILO, add_silo_argument, raw_dir
+
 DEFAULT_BASE_URL = "https://playbook.dxw.com"
-RAW_DIR = os.path.join(os.path.dirname(__file__), "data", "raw")
 USER_AGENT = "playbook-rag-crawler/1.0 (personal use; contact: internal dxw tool)"
 REQUEST_DELAY_SECONDS = 0.5  # be polite - don't hammer the site
 
@@ -121,13 +124,20 @@ def discover_links(html: str, base_url: str) -> set[str]:
     return links
 
 
-def crawl(base_url: str = DEFAULT_BASE_URL, max_pages: int | None = None, xpath: str | None = None) -> list[dict]:
-    """Crawl `base_url`. If `xpath` is given, only the text inside the
-    elements it matches is saved for each page (link discovery still uses
-    the whole page, so navigation menus keep working)."""
+def crawl(
+    base_url: str = DEFAULT_BASE_URL,
+    max_pages: int | None = None,
+    xpath: str | None = None,
+    silo: str = DEFAULT_SILO,
+) -> list[dict]:
+    """Crawl `base_url` into the `silo` silo's raw folder. If `xpath` is
+    given, only the text inside the elements it matches is saved for each
+    page (link discovery still uses the whole page, so navigation menus keep
+    working)."""
     compiled_xpath = etree.XPath(xpath) if xpath else None
     base_url = base_url.rstrip("/")
-    os.makedirs(RAW_DIR, exist_ok=True)
+    out_dir = raw_dir(silo)
+    os.makedirs(out_dir, exist_ok=True)
     session = requests.Session()
     session.headers.update({"User-Agent": USER_AGENT})
 
@@ -158,7 +168,7 @@ def crawl(base_url: str = DEFAULT_BASE_URL, max_pages: int | None = None, xpath:
                 if page:
                     pages.append(page)
                     slug = urlparse(url).path.rstrip("/").split("/")[-1] or "index"
-                    out_path = os.path.join(RAW_DIR, f"{slug}.json")
+                    out_path = os.path.join(out_dir, f"{slug}.json")
                     with open(out_path, "w", encoding="utf-8") as f:
                         json.dump(page, f, ensure_ascii=False, indent=2)
 
@@ -173,6 +183,7 @@ if __name__ == "__main__":
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help=f"Root URL of the site to crawl (default: {DEFAULT_BASE_URL})")
     parser.add_argument("--max-pages", type=int, default=None, help="Stop after crawling this many pages (useful for a quick test)")
     parser.add_argument("--xpath", default=None, help="Only save text from the elements this XPath matches on each page, e.g. \"//main\" (pages with no match are skipped)")
+    add_silo_argument(parser)
     args = parser.parse_args()
 
     if args.xpath:
@@ -181,5 +192,5 @@ if __name__ == "__main__":
         except etree.XPathSyntaxError as e:
             parser.error(f"invalid --xpath {args.xpath!r}: {e}")
 
-    pages = crawl(base_url=args.base_url, max_pages=args.max_pages, xpath=args.xpath)
-    print(f"\nDone. Saved {len(pages)} pages to {os.path.abspath(RAW_DIR)}")
+    pages = crawl(base_url=args.base_url, max_pages=args.max_pages, xpath=args.xpath, silo=args.silo)
+    print(f"\nDone. Saved {len(pages)} pages to silo '{args.silo}' ({os.path.abspath(raw_dir(args.silo))})")

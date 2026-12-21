@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 """
-Reads a folder of PDFs and saves each one as clean text to data/raw/, in the
-same format crawler.py uses, so build_index.py indexes them alongside the
-crawled web pages.
+Reads a folder of PDFs and saves each one as clean text to data/<silo>/raw/
+(the "_default" silo unless you name one with --silo), in the same format
+crawler.py uses, so build_index.py indexes them alongside any crawled web
+pages in the same silo.
 
 Text is extracted page by page. Lines are regrouped into paragraphs (based on
 the vertical gaps between them) so build_index.py can split long documents
 into sensible chunks. Scanned PDFs with no text layer are skipped - there's
 no OCR.
 
-Each PDF is saved as data/raw/pdf-<name>.json. Re-running overwrites those
+Each PDF is saved as data/<silo>/raw/pdf-<name>.json. Re-running overwrites those
 files; use --clean to also remove ones whose PDF no longer exists.
 
 Usage:
     uv run pdf_crawler.py path/to/pdfs                     # every PDF in the folder
     uv run pdf_crawler.py path/to/pdfs --recursive         # include subfolders
-    uv run pdf_crawler.py path/to/pdfs --clean             # drop data/raw/pdf-*.json first
+    uv run pdf_crawler.py path/to/pdfs --clean             # drop the silo's pdf-*.json files first
+    uv run pdf_crawler.py path/to/pdfs --silo policies     # save into the "policies" silo
     uv run pdf_crawler.py path/to/pdfs --url-prefix https://example.com/docs/
                                                            # cite sources as hosted URLs instead of local file paths
 """
@@ -30,7 +32,8 @@ from urllib.parse import quote
 import pdfplumber
 from tqdm import tqdm
 
-RAW_DIR = os.path.join(os.path.dirname(__file__), "data", "raw")
+from silos import DEFAULT_SILO, add_silo_argument, raw_dir
+
 FILE_PREFIX = "pdf-"
 PARAGRAPH_GAP_RATIO = 1.5  # a gap this many times a line's height starts a new paragraph
 MIN_TEXT_CHARS = 40  # same threshold crawler.py uses to skip near-empty pages
@@ -101,10 +104,17 @@ def extract_pdf(path: Path, folder: Path, url_prefix: str | None) -> dict | None
     return {"url": source_url(path, folder, url_prefix), "title": title, "text": text}
 
 
-def crawl_pdfs(folder: Path, recursive: bool = False, url_prefix: str | None = None, clean: bool = False) -> list[dict]:
-    os.makedirs(RAW_DIR, exist_ok=True)
+def crawl_pdfs(
+    folder: Path,
+    recursive: bool = False,
+    url_prefix: str | None = None,
+    clean: bool = False,
+    silo: str = DEFAULT_SILO,
+) -> list[dict]:
+    out_dir = raw_dir(silo)
+    os.makedirs(out_dir, exist_ok=True)
     if clean:
-        for old in glob.glob(os.path.join(RAW_DIR, f"{FILE_PREFIX}*.json")):
+        for old in glob.glob(os.path.join(out_dir, f"{FILE_PREFIX}*.json")):
             os.remove(old)
 
     pdfs = find_pdfs(folder, recursive)
@@ -129,7 +139,7 @@ def crawl_pdfs(folder: Path, recursive: bool = False, url_prefix: str | None = N
             continue
         written[name] = path
 
-        with open(os.path.join(RAW_DIR, name), "w", encoding="utf-8") as f:
+        with open(os.path.join(out_dir, name), "w", encoding="utf-8") as f:
             json.dump(page, f, ensure_ascii=False, indent=2)
         pages.append(page)
     return pages
@@ -140,11 +150,18 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path, help="Folder containing the PDFs")
     parser.add_argument("--recursive", action="store_true", help="Also read PDFs in subfolders")
     parser.add_argument("--url-prefix", default=None, help="Cite each PDF as <prefix><relative path> instead of a local file:// path")
-    parser.add_argument("--clean", action="store_true", help="Delete previously saved data/raw/pdf-*.json files before reading")
+    parser.add_argument("--clean", action="store_true", help="Delete the silo's previously saved pdf-*.json files before reading")
+    add_silo_argument(parser)
     args = parser.parse_args()
 
     if not args.folder.is_dir():
         parser.error(f"{args.folder} is not a folder")
 
-    pages = crawl_pdfs(args.folder.resolve(), recursive=args.recursive, url_prefix=args.url_prefix, clean=args.clean)
-    print(f"\nDone. Saved {len(pages)} PDFs to {os.path.abspath(RAW_DIR)}")
+    pages = crawl_pdfs(
+        args.folder.resolve(),
+        recursive=args.recursive,
+        url_prefix=args.url_prefix,
+        clean=args.clean,
+        silo=args.silo,
+    )
+    print(f"\nDone. Saved {len(pages)} PDFs to silo '{args.silo}' ({os.path.abspath(raw_dir(args.silo))})")

@@ -14,6 +14,21 @@ Nothing here fine-tunes or trains a model. It works by:
 Because it's just retrieval + an existing model, re-running steps 1-2
 whenever the Playbook changes keeps it current - no retraining involved.
 
+## Information silos
+
+You can keep separate bodies of knowledge apart in named **silos** - for
+example `dxw-playbook`, `client-docs` and `policies`. Each silo has its own
+crawled pages and its own Chroma database, and `ask.py` only ever searches
+the one silo you point it at, so answers never mix sources between silos.
+
+Every script takes `--silo NAME` (or `-s NAME`). Names can use letters,
+digits, `-` and `_`. If you leave it out, the `_default` silo is used.
+
+```
+data/<silo>/raw/     - pages saved by crawler.py / pdf_crawler.py
+data/<silo>/index/   - that silo's Chroma database, built by build_index.py
+```
+
 ## A note on where this was built
 
 This project was built and tested inside a sandboxed cloud environment
@@ -23,8 +38,7 @@ the embedding model). Every piece of code was tested as far as that
 allowed:
 
 - `build_index.py`'s chunking logic was run against 6 real pages pulled
-  from the live Playbook (included in `data/raw/` so you have some data to
-  try immediately)
+  from the live Playbook
 - The vector storage/retrieval wiring was verified end-to-end
 - `crawler.py`'s HTML parsing/link-discovery was verified against a
   synthetic test page
@@ -54,33 +68,32 @@ export ANTHROPIC_API_KEY=sk-ant-...   # on Windows: set ANTHROPIC_API_KEY=sk-ant
 Run these in order. Each one can be re-run any time the Playbook changes.
 
 ```bash
-# 1. Crawl the whole site (takes a few minutes; add --max-pages 10 to test quickly first)
-uv run crawler.py
+# 1. Crawl the whole site into a silo (takes a few minutes; add --max-pages 10 to test quickly first)
+uv run crawler.py --silo dxw-playbook
 #    optional: --base-url <url> to crawl another site, --xpath "<expr>" to only
 #    save text from the matching part of each page (e.g. --xpath "//main")
 
-# 1b. (optional) Add a folder of PDFs - saved alongside the crawled pages
-uv run pdf_crawler.py path/to/pdfs
+# 1b. (optional) Add a folder of PDFs - to the same silo, or a different one
+uv run pdf_crawler.py path/to/pdfs --silo dxw-playbook
 #    optional: --recursive for subfolders, --clean to drop previously added PDFs,
 #    --url-prefix <url> to cite them as hosted URLs instead of local file paths
 
 # 2. Chunk and embed everything into a local vector database
 #    (first run downloads a small embedding model, ~90MB)
-uv run build_index.py
+uv run build_index.py --silo dxw-playbook
 
 # 3. Ask questions
-uv run ask.py "How much holiday do I get?"
+uv run ask.py --silo dxw-playbook "How much holiday do I get?"
 
 # or run it as an interactive chat:
-uv run ask.py
+uv run ask.py --silo dxw-playbook
+
+# see which silos exist:
+uv run ask.py --list-silos
 ```
 
-A handful of real pages are already included in `data/raw/` so you can try
-step 2 and 3 immediately, before running the full crawl - though the
-index that builds from just 6 pages will only answer questions about
-those specific pages (holiday, AI usage guidance, flexible working,
-onboarding, working securely, and mission/values). Run `crawler.py` for
-real to get the complete Playbook.
+Leave out `--silo` on every step to use the `_default` silo instead.
+
 
 ## How it works, in more detail
 
@@ -92,7 +105,7 @@ real to get the complete Playbook.
   per-query cost for this part.
 - **Vector store**: embeddings are stored in [Chroma](https://www.trychroma.com/),
   a lightweight local vector database - just a folder on disk
-  (`data/index/`), no server to run.
+  (`data/<silo>/index/`, one per silo), no server to run.
 - **Retrieval + generation** (`ask.py`): your question is embedded the
   same way, the 6 most similar chunks are pulled from Chroma, and those
   chunks plus your question are sent to Claude (`claude-sonnet-5`) with
@@ -111,11 +124,11 @@ A few things worth adjusting if answers feel off, in `build_index.py` /
 ## Files
 
 ```
-crawler.py       - crawls playbook.dxw.com -> data/raw/*.json
-pdf_crawler.py   - extracts text from a folder of PDFs -> data/raw/pdf-*.json
-build_index.py   - chunks + embeds data/raw/ -> data/index/ (Chroma DB)
-ask.py           - retrieval + Claude Q&A
-data/raw/        - one JSON file per crawled page (url, title, text)
-data/index/      - the Chroma vector database (created by build_index.py)
-scripts/seed_sample.py - the script that seeded the 6 sample pages (safe to ignore)
+silos.py           - shared silo naming/paths (--silo option, data/<silo>/...)
+crawler.py         - crawls a site (default playbook.dxw.com) -> data/<silo>/raw/*.json
+pdf_crawler.py     - extracts text from a folder of PDFs -> data/<silo>/raw/pdf-*.json
+build_index.py     - chunks + embeds data/<silo>/raw/ -> data/<silo>/index/ (Chroma DB)
+ask.py             - retrieval + Claude Q&A over one silo
+data/<silo>/raw/   - one JSON file per crawled page (url, title, text)
+data/<silo>/index/ - that silo's Chroma vector database
 ```
