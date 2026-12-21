@@ -1,16 +1,10 @@
 services:
   subnautica:
-    build: .
     image: playbook-rag
-    container_name: playbook-rag
+    container_name: subnautica-rag
     ports:
-      # Only reachable from this machine (the web interface has no login)
       - "127.0.0.1:5000:5000"
     environment:
-      # Taken from your shell (or a .env file next to this one).
-      # Claude is used by default and needs ANTHROPIC_API_KEY. To use Ollama
-      # on this machine instead, set LLM_PROVIDER=ollama and LLM_MODEL=<model>
-      # (OLLAMA_HOST points it at the host's Ollama, below).
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
       LLM_MODEL: ${LLM_MODEL:-}
@@ -18,22 +12,15 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       OLLAMA_HOST: http://host.docker.internal:11434
     extra_hosts:
-      # Lets the container reach services on the host (e.g. Ollama) on Linux too;
-      # Docker Desktop provides this name already.
       - "host.docker.internal:host-gateway"
     volumes:
-      # Crawled pages and indexes for every silo. Uses the project's data/
-      # folder so existing crawls carry over; swap for a named volume
-      # (rag-data:/app/data) if you'd rather keep them inside Docker.
       - subnautica:/app/data
-      # PDFs to feed to pdf_crawler.py: docker exec ... python pdf_crawler.py /pdfs
       - ./pdfs:/pdfs:ro
     restart: unless-stopped
 
   astrobot:
-    build: .
     image: playbook-rag
-    container_name: playbook-rag
+    container_name: astrobot-rag
     ports:
       - "127.0.0.1:5001:5000"
     environment:
@@ -47,9 +34,8 @@ services:
     restart: unless-stopped
 
   valheim:
-    build: .
     image: playbook-rag
-    container_name: playbook-rag
+    container_name: valheim-rag
     ports:
       - "127.0.0.1:5002:5000"
     environment:
@@ -66,3 +52,11 @@ volumes:
     subnautica:
     astrobot:
     valheim:
+
+# docker exec subnautica-rag python wiki_crawler.py https://subnautica.fandom.com --silo subnautica
+# docker exec astrobot-rag python wiki_crawler.py https://astrosplayroom.fandom.com/wiki/Astro_Bot --silo astrobot
+# docker exec valheim-rag python wiki_crawler.py https://valheim.fandom.com/wiki/Valheim_Wiki --silo valheim
+
+# docker exec subnautica-rag python build_index.py --silo subnautica
+# docker exec astrobot-rag python build_index.py --silo astrobot
+# docker exec valheim-rag python build_index.py --silo valheim

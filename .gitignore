@@ -225,3 +225,6 @@ data/
 
 api-key
 scripts/
+
+# Silo server logs (run_silos.py)
+logs/

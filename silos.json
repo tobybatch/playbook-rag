@@ -1,0 +1,20 @@
+{
+  "host": "127.0.0.1",
+  "silos": [
+    {
+      "name": "subnautica",
+      "port": 8101,
+      "description": "Subnautica (underwater survival game) wiki: creatures, biomes, resources, crafting recipes, vehicles, bases and story."
+    },
+    {
+      "name": "astrobot",
+      "port": 8102,
+      "description": "Astro Bot / Astro's Playroom (PlayStation platformer) wiki: worlds, levels, collectibles, bots and power-ups."
+    },
+    {
+      "name": "valheim",
+      "port": 8103,
+      "description": "Valheim (Viking survival game) wiki: biomes, bosses, creatures, materials, crafting, building and items."
+    }
+  ]
+}

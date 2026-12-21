@@ -157,6 +157,86 @@ and see the model's answer along with the excerpts it was answered from.
 Leave out `--silo` on every step to use the `_default` silo instead.
 
 
+## Running the silos as separate servers (for an orchestrator)
+
+Each silo can run as its own small server, so that a program (later, an
+orchestrator model that picks a silo for each question) can query it over
+HTTP. These are plain local processes, not containers: on a Mac the
+embedding model can then use the GPU (Metal), with no Linux VM in the way.
+
+`silos.json` is the registry. It gives each silo's name, its port and a
+one-line description of what it covers, which the orchestrator can use to
+choose a silo:
+
+| Silo | Port |
+|---|---|
+| subnautica | 8101 |
+| astrobot | 8102 |
+| valheim | 8103 |
+
+```bash
+uv run run_silos.py --build-missing   # build any missing index, then start all three
+uv run run_silos.py --status          # from another terminal: which are up
+```
+
+`run_silos.py` starts one `silo_server.py` per silo, restarts any that
+crash, and stops them all on Ctrl+C. Output goes to `logs/<silo>.log` and to
+the terminal. The servers listen on 127.0.0.1 only and have no web page.
+Model settings come from the environment or `.env`, as for `ask.py`. A silo
+entry in `silos.json` can override them with
+`"llm": {"provider": "...", "model": "...", "base_url": "..."}`.
+
+Each server answers JSON:
+
+| Request | Returns |
+|---|---|
+| `GET /health` | `{"status": "ok", "silo": ..., "ready": true}` |
+| `GET /info` | name, description, model, chunk count |
+| `POST /search` `{"question": "...", "top_k": 6}` | the retrieved excerpts only |
+| `POST /ask` `{"question": "...", "top_k": 6}` | `answer`, `sources`, `hits`, `timings` |
+
+If `SILO_TOKEN` is set in the environment, every request except `/health`
+needs `Authorization: Bearer <token>`.
+
+`silo_client.py` uses only the standard library. An orchestrator can import
+it, and you can run it from a terminal to test:
+
+```bash
+uv run silo_client.py                                   # list silos and whether each is up
+uv run silo_client.py valheim "How do I make bronze?"
+uv run silo_client.py --search valheim "bronze"         # excerpts only, no model call
+```
+
+```python
+from silo_client import SiloClient
+silos = SiloClient()
+silos.catalog()          # [{"name", "description", "url"}, ...]
+silos.ask("valheim", "How do I make bronze?")["answer"]
+```
+
+Rebuilding a silo's index with `build_index.py` while its server is running
+is fine: the server picks up the new index on its next request.
+
+### The orchestrator (web interface)
+
+`orchestrator.py` is a web page in front of the silo servers. You ask a
+question. A model reads the silo descriptions in `silos.json`, picks the
+silo most likely to cover it (or none), and that silo answers. The page shows
+which silo was chosen and why, the answer, its sources and excerpts, and how
+long each step took. The drop-down lets you skip the routing and choose a
+silo yourself.
+
+```bash
+uv run run_silos.py          # terminal 1: the three silo servers
+uv run orchestrator.py       # terminal 2: then open http://127.0.0.1:8100
+```
+
+The routing model comes from the same `LLM_*` settings and `.env` as the
+silos (or `--provider` / `--model`), so one Ollama model does both jobs and
+stays loaded. The router only sees the descriptions, so make them specific.
+Programs can use `POST /api/ask` with
+`{"question": "...", "silo": "auto"}` and get the same result as JSON.
+
 ## Running in Docker
 
 The image runs the web interface on port 5000. Crawls and index builds are
@@ -200,7 +280,7 @@ Then run the crawlers and indexer in that container:
 
 ```bash
 docker exec playbook-rag python crawler.py --silo dxw-playbook
-docker exec playbook-rag python wiki_crawler.py https://subnautica.fandom.com --silo subnautica
+docker exec subnautica-rag python wiki_crawler.py https://subnautica.fandom.com --silo subnautica
 docker exec playbook-rag python pdf_crawler.py /pdfs --silo dxw-playbook   # PDFs from the ./pdfs mount
 docker exec playbook-rag python build_index.py --silo dxw-playbook
 
@@ -263,9 +343,29 @@ build_index.py     - chunks + embeds data/<silo>/raw/ -> data/<silo>/index/ (Chr
 llm.py             - model endpoints (Anthropic, Ollama, OpenAI-compatible) and their settings
 ask.py             - retrieval + Q&A over one silo
 web.py             - Flask web interface over the same retrieval + Q&A
+silo_server.py     - JSON API serving one silo (for an orchestrator)
+run_silos.py       - starts and supervises one silo_server.py per silo in silos.json
+silo_client.py     - stdlib client + test CLI for the silo servers
+silos.json         - registry: each silo's name, port and description
+orchestrator.py    - web page that routes each question to a silo (port 8100)
+templates/orchestrator.html - its page
 templates/         - HTML template for web.py
 Dockerfile         - container image running web.py (see "Running in Docker")
 compose.yaml       - docker compose version of the same
 data/<silo>/raw/   - one JSON file per crawled page (url, title, text)
 data/<silo>/index/ - that silo's Chroma vector database
+```
+
+## TLDR;
+
+```bash
+uv run wiki_crawler.py https://subnautica.fandom.com --silo subnautica
+uv run wiki_crawler.py https://astrosplayroom.fandom.com/wiki/Astro_Bot --silo astrobot
+uv run wiki_crawler.py https://valheim.fandom.com/wiki/Valheim_Wiki --silo valheim
+```
+
+```bash
+uv run build_index.py --silo subnautica
+uv run build_index.py --silo astrobot
+uv run build_index.py --silo valheim
 ```
