@@ -65,6 +65,12 @@ def index_dir(silo: str) -> str:
     return os.path.join(silo_dir(silo), "index")
 
 
+def build_marker(silo: str) -> str:
+    """File build_index.py removes when it starts rebuilding a silo and writes
+    when it finishes, so a running web.py knows when to reopen that index."""
+    return os.path.join(index_dir(silo), ".built")
+
+
 def list_silos() -> list[str]:
     """Names of silos that have any crawled pages or a built index."""
     if not os.path.isdir(DATA_DIR):

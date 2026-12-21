@@ -24,7 +24,7 @@ import chromadb
 from sentence_transformers import SentenceTransformer
 from tqdm import tqdm
 
-from silos import DEFAULT_SILO, add_silo_argument, describe_available_silos, index_dir, raw_dir
+from silos import DEFAULT_SILO, add_silo_argument, build_marker, describe_available_silos, index_dir, raw_dir
 
 # Each silo has its own Chroma database, so the collection name inside it
 # can be the same everywhere. ask.py must use the same name.
@@ -124,6 +124,11 @@ def build(silo: str = DEFAULT_SILO):
     model = SentenceTransformer(EMBEDDING_MODEL_NAME)
 
     os.makedirs(silo_index_dir, exist_ok=True)
+    # Tell a running web.py the index is being replaced (it reopens it when this changes)
+    try:
+        os.remove(build_marker(silo))
+    except FileNotFoundError:
+        pass
     client = chromadb.PersistentClient(path=silo_index_dir)
     try:
         client.delete_collection(COLLECTION_NAME)
@@ -142,6 +147,9 @@ def build(silo: str = DEFAULT_SILO):
             documents=texts,
             metadatas=[{"url": c["url"], "title": c["title"], "heading": c["heading"]} for c in batch],
         )
+
+    with open(build_marker(silo), "w", encoding="utf-8") as f:
+        f.write(f"{len(all_chunks)} chunks from {len(raw_files)} pages\n")
 
     print(
         f"\nIndexed {len(all_chunks)} chunks from {len(raw_files)} pages into silo '{silo}' "

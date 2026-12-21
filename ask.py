@@ -39,24 +39,38 @@ Rules:
 - Be concise and direct."""
 
 
-def load_retriever(silo: str):
+class SiloNotReadyError(Exception):
+    """The silo has no usable index yet (not built, or built without the expected collection)."""
+
+
+def open_collection(silo: str):
+    """Open a silo's Chroma collection, raising SiloNotReadyError if it hasn't been built."""
     silo_index_dir = index_dir(silo)
     if not os.path.isdir(silo_index_dir) or not os.listdir(silo_index_dir):
-        sys.exit(
+        raise SiloNotReadyError(
             f"No index found for silo '{silo}' at {silo_index_dir}.\n"
-            f"Run 'uv run crawler.py --silo {silo}' and then 'uv run build_index.py --silo {silo}' first.\n"
-            f"{describe_available_silos()}"
+            f"Run 'uv run crawler.py --silo {silo}' and then 'uv run build_index.py --silo {silo}' first."
         )
     client = chromadb.PersistentClient(path=silo_index_dir)
     try:
-        collection = client.get_collection(COLLECTION_NAME)
+        return client.get_collection(COLLECTION_NAME)
     except Exception:
-        sys.exit(
+        raise SiloNotReadyError(
             f"The index for silo '{silo}' at {silo_index_dir} has no '{COLLECTION_NAME}' collection.\n"
             f"Rebuild it with 'uv run build_index.py --silo {silo}'."
         )
-    model = SentenceTransformer(EMBEDDING_MODEL_NAME)
-    return collection, model
+
+
+def load_embedding_model():
+    return SentenceTransformer(EMBEDDING_MODEL_NAME)
+
+
+def load_retriever(silo: str):
+    try:
+        collection = open_collection(silo)
+    except SiloNotReadyError as e:
+        sys.exit(f"{e}\n{describe_available_silos()}")
+    return collection, load_embedding_model()
 
 
 def retrieve(collection, model, question: str, top_k: int = TOP_K):
@@ -77,10 +91,9 @@ def build_context_block(hits) -> str:
     return "\n\n---\n\n".join(parts)
 
 
-def answer_question(client, collection, model, question: str, silo: str) -> str:
-    hits = retrieve(collection, model, question)
+def generate_answer(client, hits, question: str, silo: str) -> str:
+    """Ask Claude to answer `question` using only the retrieved `hits`."""
     context = build_context_block(hits)
-
     message = client.messages.create(
         model=CLAUDE_MODEL,
         max_tokens=1024,
@@ -93,6 +106,11 @@ def answer_question(client, collection, model, question: str, silo: str) -> str:
         ],
     )
     return "".join(block.text for block in message.content if block.type == "text")
+
+
+def answer_question(client, collection, model, question: str, silo: str) -> str:
+    hits = retrieve(collection, model, question)
+    return generate_answer(client, hits, question, silo)
 
 
 def main():

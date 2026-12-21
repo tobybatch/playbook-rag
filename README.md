@@ -97,10 +97,67 @@ uv run ask.py --silo dxw-playbook
 
 # see which silos exist:
 uv run ask.py --list-silos
+
+# 4. (optional) Use the web interface instead of the command line
+uv run web.py                  # then open http://127.0.0.1:5000
+#    optional: --port 8080, --silo dxw-playbook to pre-select a silo,
+#    --host 0.0.0.0 to reach it from other machines (there's no login, so take care)
 ```
+
+The web page lets you pick any indexed silo from a dropdown, ask a question,
+and see Claude's answer along with the excerpts it was answered from.
 
 Leave out `--silo` on every step to use the `_default` silo instead.
 
+
+## Running in Docker
+
+The image runs the web interface on port 5000. Crawls and index builds are
+run inside the running container with `docker exec`. Everything they produce
+goes to `/app/data`, so mount that folder to keep it between containers.
+
+```bash
+docker build -t playbook-rag .
+
+docker run -d --name playbook-rag -p 5000:5000 \
+  -e ANTHROPIC_API_KEY \
+  -v "$PWD/data:/app/data" \
+  -v "$PWD/pdfs:/pdfs:ro" \
+  playbook-rag
+#  then open http://localhost:5000
+#  extra arguments go to web.py, e.g. add "--silo dxw-playbook" at the end
+```
+
+Or use `docker compose up -d --build`, which does the same thing (see `compose.yaml`).
+
+Then run the crawlers and indexer in that container:
+
+```bash
+docker exec playbook-rag python crawler.py --silo dxw-playbook
+docker exec playbook-rag python wiki_crawler.py https://subnautica.fandom.com --silo subnautica
+docker exec playbook-rag python pdf_crawler.py /pdfs --silo dxw-playbook   # PDFs from the ./pdfs mount
+docker exec playbook-rag python build_index.py --silo dxw-playbook
+
+docker exec playbook-rag python ask.py --list-silos
+docker exec -it playbook-rag python ask.py --silo dxw-playbook   # interactive chat
+```
+
+You don't need to restart the container after a rebuild. The web interface
+picks up a rebuilt index with the next question (while a build is running,
+answers come from whatever has been indexed so far).
+
+Notes:
+
+- The image uses the CPU-only build of PyTorch, and the embedding model is
+  already in the image, so nothing is downloaded when the container runs
+  apart from the pages you crawl.
+- It runs as a non-root user (uid 1000). On a Linux host, the `data/`
+  folder you mount must be writable by that uid
+  (`sudo chown -R 1000 data`). Docker Desktop on a Mac handles this for you.
+- The web interface has no login, and the image publishes it on every
+  interface of the container. Keep the port on your own machine
+  (`-p 127.0.0.1:5000:5000`) unless it's behind something that adds
+  authentication.
 
 ## How it works, in more detail
 
@@ -137,6 +194,10 @@ wiki_crawler.py    - downloads a MediaWiki/Fandom wiki via its API -> data/<silo
 pdf_crawler.py     - extracts text from a folder of PDFs -> data/<silo>/raw/pdf-*.json
 build_index.py     - chunks + embeds data/<silo>/raw/ -> data/<silo>/index/ (Chroma DB)
 ask.py             - retrieval + Claude Q&A over one silo
+web.py             - Flask web interface over the same retrieval + Q&A
+templates/         - HTML template for web.py
+Dockerfile         - container image running web.py (see "Running in Docker")
+compose.yaml       - docker compose version of the same
 data/<silo>/raw/   - one JSON file per crawled page (url, title, text)
 data/<silo>/index/ - that silo's Chroma vector database
 ```

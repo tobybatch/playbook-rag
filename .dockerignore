@@ -1,0 +1,14 @@
+.git
+.gitignore
+.idea
+.venv
+venv
+__pycache__
+*.py[cod]
+data
+scripts
+Dockerfile
+.dockerignore
+compose.yaml
+README.md
+LICENSE

@@ -1,0 +1,19 @@
+services:
+  rag:
+    build: .
+    image: playbook-rag
+    container_name: playbook-rag
+    ports:
+      # Only reachable from this machine (the web interface has no login)
+      - "127.0.0.1:5000:5000"
+    environment:
+      # Taken from your shell (or a .env file next to this one)
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?Set ANTHROPIC_API_KEY}
+    volumes:
+      # Crawled pages and indexes for every silo. Uses the project's data/
+      # folder so existing crawls carry over; swap for a named volume
+      # (rag-data:/app/data) if you'd rather keep them inside Docker.
+      - ./data:/app/data
+      # PDFs to feed to pdf_crawler.py: docker exec ... python pdf_crawler.py /pdfs
+      - ./pdfs:/pdfs:ro
+    restart: unless-stopped
