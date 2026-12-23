@@ -16,7 +16,9 @@ import argparse
 import os
 import re
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+# PLAYBOOK_DATA_DIR moves the data folder; the Lambda functions use it to put
+# the index somewhere writable (/tmp). Normally it's ./data next to this file.
+DATA_DIR = os.environ.get("PLAYBOOK_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 DEFAULT_SILO = "_default"
 
 # Letters, digits, "-" and "_"; must start with a letter, digit or "_" so a

@@ -22,7 +22,6 @@ import os
 import sys
 
 import chromadb
-from sentence_transformers import SentenceTransformer
 
 from llm import LLMClient, LLMError, add_llm_arguments, resolve_config
 from silos import add_silo_argument, describe_available_silos, index_dir
@@ -64,6 +63,9 @@ def open_collection(silo: str):
 
 
 def load_embedding_model():
+    # Imported here so the Lambda functions, which embed with ONNX instead of
+    # PyTorch, can use this module without sentence-transformers installed.
+    from sentence_transformers import SentenceTransformer
     return SentenceTransformer(EMBEDDING_MODEL_NAME)
 
 

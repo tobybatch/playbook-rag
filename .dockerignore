@@ -12,3 +12,6 @@ Dockerfile
 compose.yaml
 README.md
 LICENSE
+build
+localstack
+lambdas

@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars and change what you need.
+
+# The Ollama model that answers and routes, tag included ('ollama list').
+model = "qwen2.5:14b"
+
+# "bedrock" (default) goes through LocalStack's Bedrock, which needs a LocalStack
+# plan that includes it. Without one, call Ollama directly:
+# llm_provider = "ollama"
+# ollama_url   = "http://host.docker.internal:11434"
+
+# Require a bearer token on the silo functions:
+# silo_token = "change-me"

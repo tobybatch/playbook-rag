@@ -3,8 +3,8 @@
 Talk to the silo servers started by run_silos.py. Uses only the standard
 library, so an orchestrator can copy or import this without the RAG stack.
 
-silos.json is the registry: each silo's name, port and a description of what
-it covers. An orchestrator can read the descriptions (here, or live from each
+silos.json is the registry: each silo's name, port (or full "url") and a
+description of what it covers. An orchestrator can read the descriptions (here, or live from each
 server's /info) to decide which silo to send a question to.
 
 From code:
@@ -50,13 +50,15 @@ def load_registry(path: str = DEFAULT_REGISTRY) -> dict:
         raise ValueError(f'{path}: "silos" must be a non-empty list')
     names, ports = set(), set()
     for entry in silos:
-        name, port = entry.get("name"), entry.get("port")
-        if not isinstance(name, str) or not isinstance(port, int):
-            raise ValueError(f'{path}: every silo needs a "name" (text) and a "port" (number): {entry}')
-        if name in names or port in ports:
+        name, port, url = entry.get("name"), entry.get("port"), entry.get("url")
+        # A silo is reached at host:port, or at a full "url" (e.g. a Lambda function URL)
+        if not isinstance(name, str) or not (isinstance(port, int) or isinstance(url, str)):
+            raise ValueError(f'{path}: every silo needs a "name" (text) and a "port" (number) or "url": {entry}')
+        if name in names or (port is not None and port in ports):
             raise ValueError(f"{path}: silo name '{name}' or port {port} is used twice")
         names.add(name)
-        ports.add(port)
+        if port is not None:
+            ports.add(port)
     registry.setdefault("host", "127.0.0.1")
     return registry
 
@@ -75,6 +77,8 @@ class SiloClient:
     def url(self, silo: str) -> str:
         if silo not in self._silos:
             raise SiloError(f"unknown silo '{silo}' (known: {', '.join(self._silos)})")
+        if self._silos[silo].get("url"):
+            return self._silos[silo]["url"].rstrip("/")
         host = self._silos[silo].get("host", self.registry["host"])
         return f"http://{host}:{self._silos[silo]['port']}"
 

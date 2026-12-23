@@ -1,0 +1,51 @@
+# LocalStack for the Lambda version of the silos and orchestrator.
+# See localstack/README.md. From this folder:
+#
+#   export LOCALSTACK_AUTH_TOKEN=...      # from https://app.localstack.cloud
+#   docker compose up -d
+#
+# Bedrock needs a LocalStack plan that includes it (Ultimate). It passes every
+# Converse call on to the Ollama running on your machine. Without Bedrock, set
+# llm_provider = "ollama" in terraform.tfvars and the functions call Ollama
+# directly instead.
+
+name: playbook-rag-localstack
+
+services:
+  localstack:
+    image: localstack/localstack:${LOCALSTACK_VERSION:-latest}
+    container_name: playbook-rag-localstack
+    ports:
+      - "127.0.0.1:4566:4566"            # the AWS API (and the function URLs)
+      - "127.0.0.1:4510-4559:4510-4559"  # external service port range
+    environment:
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:?Set LOCALSTACK_AUTH_TOKEN to your LocalStack auth token}
+      DEBUG: ${DEBUG:-0}
+
+      # Bedrock in proxy mode: answer Converse/InvokeModel with your Ollama
+      # (through its OpenAI-compatible API). The model comes from each request:
+      # the functions send "ollama.<model>", and LocalStack drops "ollama.".
+      BEDROCK_INFERENCE_ENDPOINT: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      BEDROCK_REQUEST_TIMEOUT: "600"
+
+      # The silo zip is ~340 MB unzipped (PyTorch-free, but Chroma and the ONNX
+      # model are still big). Real AWS caps zips at 250 MB; LocalStack lets us
+      # raise it. Code goes in through S3, so the zipped limit is raised too.
+      LAMBDA_LIMITS_CODE_SIZE_UNZIPPED: "1073741824"
+      LAMBDA_LIMITS_CODE_SIZE_ZIPPED: "524288000"
+      # A cold silo copies its index from S3 and loads the model: allow time.
+      LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT: "120"
+      # Keep warm functions for 30 minutes rather than 10.
+      LAMBDA_KEEPALIVE_MS: "1800000"
+      # Lets the functions reach Ollama on your machine when llm_provider = "ollama"
+      # (Docker Desktop already provides host.docker.internal; this covers Linux).
+      LAMBDA_DOCKER_FLAGS: "--add-host=host.docker.internal:host-gateway"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # LocalStack runs each Lambda function in its own container
+      - "/var/run/docker.sock:/var/run/docker.sock"
+      - "localstack-data:/var/lib/localstack"
+
+volumes:
+  localstack-data:

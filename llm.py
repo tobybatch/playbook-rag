@@ -1,7 +1,7 @@
 """
 Which model answers the questions, and where it's reached.
 
-Three kinds of endpoint are supported:
+Four kinds of endpoint are supported:
 
     anthropic  - Claude via the Anthropic API (the default). Needs ANTHROPIC_API_KEY.
     ollama     - a local (or remote) Ollama server, via its native /api/chat.
@@ -10,11 +10,15 @@ Three kinds of endpoint are supported:
                  itself, LM Studio, vLLM, llama.cpp's server, LiteLLM, OpenRouter...
                  Set the base URL to the part before /chat/completions
                  (e.g. http://localhost:1234/v1).
+    bedrock    - Amazon Bedrock's Converse API, through boto3. Works with real
+                 AWS, or with LocalStack (which can pass the calls on to Ollama).
+                 The endpoint is boto3's own: AWS_ENDPOINT_URL (set for you
+                 inside LocalStack's Lambdas), or LLM_BASE_URL if set.
 
 Settings come from command-line options (--provider / --model / --base-url on
 ask.py and web.py) or, if those aren't given, these environment variables:
 
-    LLM_PROVIDER   anthropic | ollama | openai          (default: anthropic)
+    LLM_PROVIDER   anthropic | ollama | openai | bedrock (default: anthropic)
     LLM_MODEL      model name                           (default depends on provider)
     LLM_BASE_URL   endpoint address                     (default depends on provider)
     LLM_API_KEY    key for openai-compatible endpoints  (falls back to OPENAI_API_KEY)
@@ -26,17 +30,20 @@ from dataclasses import dataclass
 
 import requests
 
-PROVIDERS = ("anthropic", "ollama", "openai")
+PROVIDERS = ("anthropic", "ollama", "openai", "bedrock")
 
 DEFAULT_MODELS = {
     "anthropic": "claude-sonnet-5",
     "ollama": "llama3.1",
     "openai": "gpt-4o-mini",
+    # A real Bedrock model ID. With LocalStack, use "ollama.<ollama model>" instead.
+    "bedrock": "amazon.nova-lite-v1:0",
 }
 DEFAULT_BASE_URLS = {
     "anthropic": None,  # the Anthropic SDK's own default (or ANTHROPIC_BASE_URL)
     "ollama": "http://localhost:11434",
     "openai": "https://api.openai.com/v1",
+    "bedrock": None,  # boto3's default (or AWS_ENDPOINT_URL)
 }
 
 MAX_TOKENS = 1024
@@ -63,6 +70,9 @@ class LLMConfig:
         """Short human-readable description, e.g. 'llama3.1 via Ollama (http://localhost:11434)'."""
         if self.provider == "anthropic":
             return self.model if not self.base_url else f"{self.model} ({self.base_url})"
+        if self.provider == "bedrock":
+            endpoint = self.base_url or os.environ.get("AWS_ENDPOINT_URL")
+            return f"{self.model} via Bedrock" + (f" ({endpoint})" if endpoint else "")
         name = {"ollama": "Ollama", "openai": "an OpenAI-compatible endpoint"}[self.provider]
         return f"{self.model} via {name} ({self.base_url})"
 
@@ -81,7 +91,7 @@ def add_llm_arguments(parser: argparse.ArgumentParser) -> None:
     """Add --provider / --model / --base-url to a script's argument parser."""
     group = parser.add_argument_group("model endpoint (defaults come from LLM_* environment variables)")
     group.add_argument("--provider", choices=PROVIDERS, default=None,
-                       help="anthropic (default), ollama, or openai (any OpenAI-compatible server)")
+                       help="anthropic (default), ollama, openai (any OpenAI-compatible server) or bedrock")
     group.add_argument("--model", default=None, metavar="NAME",
                        help="Model name, e.g. claude-sonnet-5 or llama3.1")
     group.add_argument("--base-url", default=None, metavar="URL",
@@ -117,6 +127,7 @@ class LLMClient:
     def __init__(self, config: LLMConfig):
         self.config = config
         self._anthropic = None
+        self._bedrock = None
         self._session = requests.Session()
 
     def complete(self, system: str, user: str) -> str:
@@ -124,6 +135,8 @@ class LLMClient:
             return self._complete_anthropic(system, user)
         if self.config.provider == "ollama":
             return self._complete_ollama(system, user)
+        if self.config.provider == "bedrock":
+            return self._complete_bedrock(system, user)
         return self._complete_openai(system, user)
 
     # --- Anthropic -------------------------------------------------------
@@ -174,6 +187,42 @@ class LLMClient:
             return data["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError):
             raise LLMError(f"Unexpected reply from {self.config.base_url}: {str(data)[:300]}")
+
+    # --- Amazon Bedrock (Converse API) -----------------------------------
+
+    def _complete_bedrock(self, system: str, user: str) -> str:
+        try:
+            import boto3
+            from botocore.config import Config
+            from botocore.exceptions import BotoCoreError, ClientError
+        except ImportError:
+            raise LLMError("The bedrock provider needs boto3: run 'uv sync' (or 'pip install boto3').")
+        if self._bedrock is None:
+            region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "us-east-1"
+            kwargs = {"endpoint_url": self.config.base_url} if self.config.base_url else {}
+            self._bedrock = boto3.client(
+                "bedrock-runtime", region_name=region,
+                config=Config(read_timeout=REQUEST_TIMEOUT, connect_timeout=10, retries={"max_attempts": 2}),
+                **kwargs,
+            )
+        try:
+            reply = self._bedrock.converse(
+                modelId=self.config.model,
+                system=[{"text": system}],
+                messages=[{"role": "user", "content": [{"text": user}]}],
+                inferenceConfig={"maxTokens": MAX_TOKENS},
+            )
+        except ClientError as e:
+            err = e.response.get("Error", {})
+            raise LLMError(f"Bedrock refused the request for model '{self.config.model}': "
+                           f"{err.get('Code', 'error')}: {err.get('Message', e)}")
+        except BotoCoreError as e:  # no credentials, endpoint unreachable, timeout...
+            raise LLMError(f"Couldn't call Bedrock ({self.config.label}): {e}")
+        try:
+            blocks = reply["output"]["message"]["content"]
+        except (KeyError, TypeError):
+            raise LLMError(f"Unexpected reply from Bedrock: {str(reply)[:300]}")
+        return "".join(b.get("text", "") for b in blocks)
 
     # --- shared HTTP -----------------------------------------------------
 

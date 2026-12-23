@@ -228,3 +228,9 @@ scripts/
 
 # Silo server logs (run_silos.py)
 logs/
+
+# LocalStack / Terraform (see localstack/)
+localstack/terraform/.terraform/
+*.tfstate
+*.tfstate.*
+localstack/terraform/terraform.tfvars

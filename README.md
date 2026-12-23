@@ -69,13 +69,14 @@ export ANTHROPIC_API_KEY=sk-ant-...   # on Windows: set ANTHROPIC_API_KEY=sk-ant
 ## Choosing the model endpoint
 
 Retrieval always runs locally. The step that writes the answer can go to
-any of three kinds of endpoint:
+any of four kinds of endpoint:
 
 | `--provider` | What it talks to | Default model | Default address |
 |---|---|---|---|
 | `anthropic` (default) | Claude via the Anthropic API (needs `ANTHROPIC_API_KEY`) | `claude-sonnet-5` | Anthropic's API |
 | `ollama` | A local or remote [Ollama](https://ollama.com) server | `llama3.1` | `http://localhost:11434` |
 | `openai` | Anything OpenAI-compatible: OpenAI, LM Studio, vLLM, llama.cpp, LiteLLM, OpenRouter... | `gpt-4o-mini` | `https://api.openai.com/v1` |
+| `bedrock` | Amazon Bedrock's Converse API, real or LocalStack's (see [Running in LocalStack](#running-in-localstack-lambda--bedrock)) | `amazon.nova-lite-v1:0` | boto3's default, or `AWS_ENDPOINT_URL` |
 
 `ask.py` and `web.py` both take `--provider`, `--model` and `--base-url`.
 Instead of the options you can set environment variables, which is handier for
@@ -237,6 +238,23 @@ stays loaded. The router only sees the descriptions, so make them specific.
 Programs can use `POST /api/ask` with
 `{"question": "...", "silo": "auto"}` and get the same result as JSON.
 
+## Running in LocalStack (Lambda + Bedrock)
+
+The silos and the orchestrator can also run as AWS Lambda functions in
+[LocalStack](https://localstack.cloud), with LocalStack's Bedrock passing the
+model calls on to your local Ollama. Terraform sets it all up:
+
+```bash
+export LOCALSTACK_AUTH_TOKEN=...
+make -C localstack up        # LocalStack in Docker
+make -C localstack deploy    # package the functions, terraform apply
+make -C localstack urls      # the orchestrator page's URL
+```
+
+See [localstack/README.md](localstack/README.md) for what you need (Bedrock is
+on LocalStack's Ultimate plan, with a fallback for other plans), the settings
+and how it fits together. The standalone scripts above don't depend on any of it.
+
 ## Running in Docker
 
 The image runs the web interface on port 5000. Crawls and index builds are
@@ -350,6 +368,8 @@ silos.json         - registry: each silo's name, port and description
 orchestrator.py    - web page that routes each question to a silo (port 8100)
 templates/orchestrator.html - its page
 templates/         - HTML template for web.py
+lambdas/           - AWS Lambda entry points for the silos and orchestrator (see localstack/)
+localstack/        - LocalStack compose file, Terraform, build_lambdas.py and Makefile
 Dockerfile         - container image running web.py (see "Running in Docker")
 compose.yaml       - docker compose version of the same
 data/<silo>/raw/   - one JSON file per crawled page (url, title, text)
